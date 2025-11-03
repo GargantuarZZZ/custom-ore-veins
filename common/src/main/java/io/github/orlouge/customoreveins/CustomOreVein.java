@@ -1,5 +1,7 @@
 package io.github.orlouge.customoreveins;
 
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.biome.source.BiomeAccess;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.block.Block;
@@ -12,19 +14,24 @@ import net.minecraft.util.math.noise.DoublePerlinNoiseSampler;
 import net.minecraft.util.math.noise.InterpolatedNoiseSampler;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.util.math.random.RandomSplitter;
+import net.minecraft.world.biome.Biome;
 import net.minecraft.world.dimension.DimensionType;
 import net.minecraft.world.dimension.DimensionTypes;
 import net.minecraft.world.gen.chunk.ChunkNoiseSampler;
 import net.minecraft.world.gen.densityfunction.DensityFunction;
 import net.minecraft.world.gen.noise.NoiseConfig;
+import net.minecraft.util.Identifier;
 
+
+import java.util.List;
 import java.util.Optional;
 
 public record CustomOreVein(
         Toggle toggle, Optional<Ridged> ridged, Optional<Gap> gap, RegistryKey<DimensionType> dimension,
         double minOreThreshold, double maxOreThreshold, double minOreChance, double maxOreChance, double rawOreChance,
         double blockGenerationChance, Optional<Integer> maxDensityIntrusion, double liminalDensityReduction,
-        Block ore, Optional<Block> rawOreBlock, Block stone
+        Block ore, Optional<Block> rawOreBlock, Block stone,
+        List<RegistryKey<Biome>> allowedBiomes
 ) {
     public static final Codec<CustomOreVein> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Toggle.CODEC.fieldOf("toggle").forGetter(CustomOreVein::toggle),
@@ -41,10 +48,13 @@ public record CustomOreVein(
             Codec.DOUBLE.optionalFieldOf("liminal_density_reduction", 0.2).forGetter(CustomOreVein::liminalDensityReduction),
             Registries.BLOCK.getCodec().fieldOf("ore").forGetter(CustomOreVein::ore),
             Registries.BLOCK.getCodec().optionalFieldOf("raw_ore").forGetter(CustomOreVein::rawOreBlock),
-            Registries.BLOCK.getCodec().fieldOf("stone").forGetter(CustomOreVein::stone)
+            Registries.BLOCK.getCodec().fieldOf("stone").forGetter(CustomOreVein::stone),
+            Codec.list(RegistryKey.createCodec(RegistryKeys.BIOME))
+                    .optionalFieldOf("target_biomes", List.of())
+                    .forGetter(CustomOreVein::allowedBiomes)
     ).apply(instance, CustomOreVein::new));
 
-    public ChunkNoiseSampler.BlockStateSampler createSampler(DensityFunction.DensityFunctionVisitor toActual, DensityFunction veinToggleDefault, DensityFunction veinRidgedDefault, DensityFunction veinGapDefault, RandomSplitter randomDeriver) {
+    public ChunkNoiseSampler.BlockStateSampler createSampler(DensityFunction.DensityFunctionVisitor toActual, DensityFunction veinToggleDefault, DensityFunction veinRidgedDefault, DensityFunction veinGapDefault, RandomSplitter randomDeriver,BiomeAccess biomeAccess) {
         DensityFunction veinToggle = toggle.density.map(d -> d.apply(toActual)).orElse(veinToggleDefault);
         DensityFunction veinRidged = ridged.flatMap(d -> d.density).map(d -> d.apply(toActual)).orElse(veinRidgedDefault);
         DensityFunction veinGap = gap.flatMap(d -> d.density).map(d -> d.apply(toActual)).orElse(veinGapDefault);
@@ -53,6 +63,27 @@ public record CustomOreVein(
         double ridgedThreshold = this.ridged.map(Ridged::minValue).orElse(0.0);
         double valueRange = this.toggle.maxValue.orElse(1.0) - this.toggle.minValue.orElse(-1.0);
         return (pos) -> {
+            if (!allowedBiomes.isEmpty()) {
+                int x = pos.blockX();
+                int y = pos.blockY();
+                int z = pos.blockZ();
+
+                // 从坐标获取 BiomeAccess 的 RegistryEntry<Biome>
+                RegistryEntry<Biome> biomeEntry = biomeAccess.getBiome(new BlockPos(x, y, z));
+
+                // 尝试获取 RegistryKey<Biome>
+                Optional<RegistryKey<Biome>> maybeKey = biomeEntry.getKey();
+                if (maybeKey.isEmpty()) {
+                    // 如果没有找到 key，则视为不在允许生物群系中
+                    return null;
+                }
+                RegistryKey<Biome> currentBiomeKey = maybeKey.get();
+
+                // 检查允许列表
+                if (!allowedBiomes.contains(currentBiomeKey)) {
+                    return null;
+                }
+            }
             double rawValue = veinToggle.sample(pos);
             int y = pos.blockY();
             int topDist = this.toggle.maxY - y;

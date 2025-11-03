@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "io.github.orlouge.customoreveins.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChunkNoiseSamplerMixin",
+    "NoiseConfigMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
